@@ -22,7 +22,9 @@ use retour::GenericDetour;
 
 static RENDER: StaticCell<Render> = StaticCell::new();
 
-const REFERENCE_FRAMES: u64 = 10;
+mod frame_counter;
+use frame_counter::FrameCounter;
+
 const RESET_FLAG_PRE: u8 = 0;
 const RESET_FLAG_POST: u8 = 1;
 
@@ -42,12 +44,6 @@ type PresentFn = unsafe extern "system" fn(
     *const RGNDATA,
 ) -> HRESULT;
 
-struct FrameCounter {
-    start_at: Instant,
-    frames: u64,
-    last_fps: u64,
-}
-
 struct Render {
     manager: Arc<Mutex<Manager>>,
     centity_render: GenericDetour<EntityRenderFn>,
@@ -63,26 +59,6 @@ struct Render {
 impl Render {
     fn get<'a>() -> Option<&'a mut Render> {
         unsafe { RENDER.get_mut() }
-    }
-
-    fn calc_frames(&mut self) -> Option<u64> {
-        let counter = &mut self.counter;
-
-        counter.frames += 1;
-
-        if counter.frames == REFERENCE_FRAMES {
-            let elapsed = counter.start_at.elapsed().as_millis() as u64;
-
-            let fps = (REFERENCE_FRAMES * 1000) / elapsed;
-
-            counter.last_fps = fps;
-            counter.frames = 0;
-            counter.start_at = Instant::now();
-
-            return Some(fps);
-        }
-
-        None
     }
 }
 
@@ -127,11 +103,7 @@ pub fn initialize(manager: Arc<Mutex<Manager>>) {
 
     tracing::debug!("rendering hooks initialized");
 
-    let counter = FrameCounter {
-        start_at: Instant::now(),
-        frames: 0,
-        last_fps: 0,
-    };
+    let counter = FrameCounter::new(Instant::now());
 
     let render = Render {
         manager,
@@ -331,7 +303,7 @@ fn on_reset(_: &mut IDirect3DDevice9, reset_flag: u8) {
 
 pub fn render() {
     if let Some(render) = Render::get() {
-        let fps = render.calc_frames();
+        let fps = render.counter.record_frame(Instant::now());
 
         {
             let mut manager = render.manager.lock();
