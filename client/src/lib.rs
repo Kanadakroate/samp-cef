@@ -28,6 +28,7 @@ pub mod static_cell;
 pub mod utils;
 mod text_encoding;
 mod game_command;
+mod menu_recovery;
 
 // TODO: Сделать человеческие модули звука
 

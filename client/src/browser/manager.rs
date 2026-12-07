@@ -529,6 +529,34 @@ impl Manager {
         }
     }
 
+    pub fn release_menu_focus(&mut self) -> bool {
+        // Remove the wedged menu generations locally so late renderer focus
+        // messages cannot recapture input. The server retires their sessions.
+        use crate::menu_recovery::is_interactive_menu;
+        let affected: Vec<_> = self.clients.values()
+            .filter(|client| {
+                client.generation() != 0 && is_interactive_menu(client.id()) &&
+                    (!client.is_hidden() || self.focused == Some(client.id()) || self.focused_queue.contains(&client.id()))
+            })
+            .map(|client| client.id())
+            .collect();
+        let had_focus = self.is_input_blocked();
+        for id in affected {
+            self.close_browser(id, true);
+        }
+        if let Some(id) = self.focused {
+            if is_interactive_menu(id) && !self.clients.contains_key(&id) {
+                self.cleanup_focus_after_close(id);
+            }
+        }
+        if had_focus && !self.is_input_blocked() {
+            self.mouse.last_click = None;
+            self.mouse.keys.values_mut().for_each(|down| *down = false);
+            return true;
+        }
+        false
+    }
+
     #[inline(always)]
     pub fn is_input_blocked(&self) -> bool {
         self.focused.is_some()

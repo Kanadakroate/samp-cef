@@ -68,7 +68,7 @@ fn expected_prologue(bytes: &[u8]) -> bool {
     bytes == [0x64, 0xa1, 0, 0, 0, 0, 0x6a, 0xff, 0x68]
 }
 
-unsafe fn invoke(input: *mut c_void, send: SendCommand, command: &[u8; 74]) -> bool {
+unsafe fn invoke<const N: usize>(input: *mut c_void, send: SendCommand, command: &[u8; N]) -> bool {
     if input.is_null() { return false; }
     unsafe { send(input, command.as_ptr().cast()); }
     true
@@ -113,6 +113,17 @@ fn executable_send(module: usize, address: usize) -> bool {
 #[cfg(not(test))]
 pub fn send_binding(token: &str) -> bool {
     let Some(command) = bind_command(token) else { return false; };
+    send_fixed(&command)
+}
+
+// Only the native hotkey can send this fixed command. No renderer-supplied text.
+#[cfg(not(test))]
+pub fn request_menu_recovery() -> bool {
+    send_fixed(b"/uireset\0")
+}
+
+#[cfg(not(test))]
+fn send_fixed<const N: usize>(command: &[u8; N]) -> bool {
     let Some(version) = loaded_version() else { return false; };
     let module = client_api::samp::handle() as usize;
     let Some(address) = send_address(version, module) else { return false; };
@@ -120,7 +131,7 @@ pub fn send_binding(token: &str) -> bool {
     let Some(input) = client_api::samp::inputs::Input::get() else { return false; };
     let input = (input as *mut client_api::samp::inputs::Input).cast::<c_void>();
     let send: SendCommand = unsafe { std::mem::transmute(address) };
-    unsafe { invoke(input, send, &command) }
+    unsafe { invoke(input, send, command) }
 }
 
 #[cfg(test)]

@@ -102,6 +102,7 @@ pub struct App {
 
     //
     key_state: [bool; 512],
+    recovery_key: crate::menu_recovery::RecoveryKey,
 
     // debug
     initialization: Instant,
@@ -171,6 +172,7 @@ impl App {
 
             //
             key_state: [false; 512],
+            recovery_key: Default::default(),
         }
     }
 
@@ -249,6 +251,7 @@ impl App {
     }
 
     fn reset_connection(&mut self, notify_disconnect: bool) {
+        self.recovery_key = Default::default();
         if notify_disconnect {
             crate::external::call_disconnect();
         }
@@ -550,6 +553,21 @@ pub fn mainloop() {
             }
         }
 
+        if app.recovery_key.take_request() {
+            let released = app.manager.lock().release_menu_focus();
+            if released {
+                app.key_state.fill(false);
+                let dialog_open = inputs::Dialog::get().is_some_and(|dialog| dialog.m_bIsActive != 0);
+                if !dialog_open && !inputs::Input::is_active() && !CMenuManager::is_menu_active() {
+                    inputs::show_cursor(false);
+                }
+            }
+            if app.connected {
+                let sent = crate::game_command::request_menu_recovery();
+                tracing::info!(released, sent, "manual menu recovery");
+            }
+        }
+
         if app.cef_ready && app.connected {
             crate::external::call_mainloop();
 
@@ -600,6 +618,14 @@ pub fn mainloop() {
 // TODO: Save key state. Mouse too?
 fn win_event(msg: UINT, wparam: WPARAM, lparam: LPARAM) -> bool {
     if let Some(app) = App::get() {
+        if wparam == VK_F11 as usize && matches!(msg, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP) {
+            let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+            // GetAsyncKeyState is filtered while a browser owns input.
+            let control = unsafe { GetKeyState(VK_CONTROL) } < 0;
+            if app.recovery_key.handle_f11(down, lparam & (1 << 30) != 0, control) {
+                return true;
+            }
+        }
         let mut manager = app.manager.lock();
         let mut notify_key_down = false;
 
@@ -698,6 +724,7 @@ fn win_event(msg: UINT, wparam: WPARAM, lparam: LPARAM) -> bool {
 
                 crate::external::window_active(active);
                 app.window_focused = active;
+                if !active { app.recovery_key = Default::default(); }
                 app.audio
                     .set_paused(!active || CMenuManager::is_menu_active());
                 manager.set_corrupted(!active);
