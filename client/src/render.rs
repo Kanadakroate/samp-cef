@@ -23,6 +23,8 @@ use retour::GenericDetour;
 static RENDER: StaticCell<Render> = StaticCell::new();
 
 mod frame_counter;
+mod login_state;
+pub(crate) mod login_splash;
 use frame_counter::FrameCounter;
 
 const RESET_FLAG_PRE: u8 = 0;
@@ -53,6 +55,7 @@ struct Render {
     shutdown_event: GenericDetour<ShutdownRwEventFn>,
     present: Option<GenericDetour<PresentFn>>,
     counter: FrameCounter,
+    splash: login_splash::Painter,
     last_atomic_probe: Instant,
 }
 
@@ -114,6 +117,7 @@ pub fn initialize(manager: Arc<Mutex<Manager>>) {
         shutdown_event,
         present: None,
         counter,
+        splash: Default::default(),
         last_atomic_probe: Instant::now(),
     };
 
@@ -288,11 +292,13 @@ fn on_reset(_: &mut IDirect3DDevice9, reset_flag: u8) {
 
     match reset_flag {
         RESET_FLAG_PRE => {
+            render.splash.suspend();
             manager.on_lost_device();
             drop(manager);
             crate::external::call_dxreset();
         }
         RESET_FLAG_POST => {
+            render.splash.resume();
             manager.on_reset_device();
             let rect = crate::utils::client_rect();
             manager.resize(rect[0], rect[1]);
@@ -315,6 +321,7 @@ pub fn render() {
             manager.do_not_draw(CMenuManager::is_menu_active());
             manager.draw();
         }
+        render.splash.draw(CMenuManager::is_menu_active());
     }
 }
 
@@ -323,6 +330,7 @@ fn on_destroy() {
 
     if let Some(render) = Render::get() {
         let mut manager = render.manager.lock();
+        render.splash.suspend();
         manager.remove_views();
     }
 }

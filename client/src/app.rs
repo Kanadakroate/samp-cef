@@ -220,6 +220,10 @@ impl App {
         }
 
         if let Some(mut addr) = NetGame::get().addr() {
+            // Give the native overlay its first frame before the synchronous CEF startup.
+            if crate::render::login_splash::connecting(addr) {
+                return;
+            }
             if !self.samp_ready {
                 App::initialize_hooks();
                 self.samp_ready = true;
@@ -247,6 +251,7 @@ impl App {
     pub fn disconnect(&mut self) {
         tracing::info!("disconnected from CEF server");
 
+        crate::render::login_splash::new_session();
         self.reset_connection(true);
     }
 
@@ -394,6 +399,7 @@ pub fn mainloop() {
                     let show_cursor = {
                         let mut manager = app.manager.lock();
                         manager.create_browser(id, generation, app.callbacks.clone(), &url);
+                        crate::render::login_splash::opened(id, generation, &url, hidden, focused);
                         manager.hide_browser(id, hidden);
                         manager.browser_focus(id, focused);
 
@@ -417,6 +423,9 @@ pub fn mainloop() {
 
                 Event::DestroyBrowser(id) => {
                     let mut manager = app.manager.lock();
+                    crate::render::login_splash::closing(id, |generation| {
+                        manager.browser_matches(id, generation)
+                    });
                     manager.close_browser(id, true);
                 }
 
@@ -512,6 +521,7 @@ pub fn mainloop() {
                 }
 
                 Event::BadVersion => {
+                    crate::render::login_splash::cancel();
                     tracing::warn!("CEF client and server versions are incompatible");
                     if !app.bad_version_notified {
                         app.bad_version_notified = true;
@@ -526,6 +536,9 @@ pub fn mainloop() {
                 }
 
                 Event::NetworkError => {
+                    if app.connected {
+                        crate::render::login_splash::cancel();
+                    }
                     tracing::warn!("CEF network is unavailable; connection will be retried");
                     let notify_disconnect = app.connected;
                     app.reset_connection(notify_disconnect);
@@ -533,6 +546,9 @@ pub fn mainloop() {
                 }
 
                 Event::Timeout => {
+                    if app.connected {
+                        crate::render::login_splash::cancel();
+                    }
                     tracing::debug!("CEF server connection timed out; connection will be retried");
                     let notify_disconnect = app.connected;
                     app.reset_connection(notify_disconnect);
