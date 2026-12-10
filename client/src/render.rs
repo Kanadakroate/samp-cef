@@ -318,8 +318,9 @@ pub fn render() {
                 manager.update_fps(fps);
             }
 
-            manager.do_not_draw(CMenuManager::is_menu_active());
-            manager.draw();
+            if !CMenuManager::is_menu_active() {
+                manager.draw();
+            }
         }
         render.splash.draw(CMenuManager::is_menu_active());
     }
@@ -639,7 +640,7 @@ unsafe fn before_entity_render(materials: &mut [*mut RpMaterial], client: &mut E
                 drop(view);
 
                 client.browser.resize(width, height);
-                client.browser.restore_hide_status();
+                client.browser.refresh_visibility();
 
                 view = client.browser.view.lock();
             }

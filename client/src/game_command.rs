@@ -134,6 +134,18 @@ fn send_fixed<const N: usize>(command: &[u8; N]) -> bool {
     unsafe { invoke(input, send, command) }
 }
 
+// The client test executable has no running GTA or multiplayer command target.
+#[cfg(test)]
+pub(crate) use without_game::*;
+
+#[cfg(test)]
+mod without_game {
+    pub(crate) fn supported_game() -> bool { false }
+    pub(crate) fn wait_for_game_module() -> bool { false }
+    pub(crate) fn send_binding(_: &str) -> bool { false }
+    pub(crate) fn request_menu_recovery() -> bool { false }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

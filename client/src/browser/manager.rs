@@ -9,6 +9,7 @@ use cef::types::string::CefString;
 use cef_sys::{cef_event_flags_t, cef_key_event_t, cef_mouse_button_type_t, cef_mouse_event_t};
 
 use std::collections::{HashMap, VecDeque};
+use super::visibility::HiddenBy;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -106,7 +107,7 @@ pub struct Manager {
     focused: Option<u32>,
     focused_queue: VecDeque<u32>,
     input_corrupted: bool,
-    do_not_draw: bool,
+    device_lost: bool,
     event_tx: Sender<Event>,
     mouse: Mouse,
     view_width: usize,
@@ -140,7 +141,7 @@ impl Manager {
             view_height: 0,
             view_width: 0,
             input_corrupted: false,
-            do_not_draw: false,
+            device_lost: false,
             cef_running: false,
             focused: None,
             focused_queue: VecDeque::new(),
@@ -156,6 +157,7 @@ impl Manager {
 
         let client = WebClient::new(id, generation, cbs, self.event_tx.clone(), self.audio.clone());
 
+        self.initialize_visibility(&client);
         crate::browser::cef::create_browser(client.clone(), url);
         self.append_client(id, client);
     }
@@ -170,6 +172,7 @@ impl Manager {
 
         let client = WebClient::new_extern(ext.id, cbs, self.event_tx.clone(), self.audio.clone());
 
+        self.initialize_visibility(&client);
         crate::browser::cef::create_browser(client.clone(), &ext.url);
         self.append_client(ext.id, client.clone());
 
@@ -278,13 +281,18 @@ impl Manager {
         }
     }
 
+    fn initialize_visibility(&self, client: &WebClient) {
+        client.set_hidden_by(HiddenBy::Game, self.input_corrupted);
+        client.set_hidden_by(HiddenBy::Device, self.device_lost);
+    }
+
     #[inline]
     pub fn draw(&self) {
         for client in self.clients.values().filter(|client| !client.is_hidden()) {
             client.update_view();
         }
 
-        if self.do_not_draw {
+        if self.input_corrupted {
             return;
         }
 
@@ -297,6 +305,7 @@ impl Manager {
     #[inline]
     pub fn on_lost_device(&mut self) {
         tracing::debug!("Direct3D device lost");
+        self.device_lost = true;
 
         for browser in self.clients.values() {
             browser.on_lost_device();
@@ -311,8 +320,9 @@ impl Manager {
     }
 
     #[inline]
-    pub fn on_reset_device(&self) {
+    pub fn on_reset_device(&mut self) {
         tracing::debug!("Direct3D device reset");
+        self.device_lost = false;
 
         for client in self.clients.values() {
             client.on_reset_device();
@@ -577,20 +587,17 @@ impl Manager {
 
     #[inline(always)]
     pub fn set_corrupted(&mut self, corrupted: bool) {
-        self.input_corrupted = corrupted;
+        if self.input_corrupted != corrupted {
+            self.input_corrupted = corrupted;
+            for client in self.clients.values() {
+                client.set_hidden_by(HiddenBy::Game, corrupted);
+            }
+        }
     }
 
     #[inline(always)]
     pub fn is_input_corrupted(&self) -> bool {
         self.input_corrupted
-    }
-
-    #[inline(always)]
-    pub fn do_not_draw(&mut self, donot: bool) {
-        if self.do_not_draw != donot {
-            self.do_not_draw = donot;
-            self.temporary_hide(donot);
-        }
     }
 
     #[inline(always)]
@@ -712,16 +719,11 @@ impl Manager {
     }
 
     #[inline]
-    fn temporary_hide(&self, hide: bool) {
-        for client in self.clients.values() {
-            if hide {
-                client.internal_hide(true, true);
-            } else {
-                client.restore_hide_status();
-
-                if let Some(host) = client.browser().map(|browser| browser.host()) {
-                    host.invalidate(PaintElement::View);
-                }
+    pub fn repaint_visible_overlays(&self) {
+        for client in self.clients.values().filter(|client| !client.is_extern() && !client.is_hidden()) {
+            if let Some(host) = client.browser().map(|browser| browser.host()) {
+                host.was_hidden(false);
+                host.invalidate(PaintElement::View);
             }
         }
     }

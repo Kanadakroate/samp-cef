@@ -28,6 +28,7 @@ use crate::app::Event;
 use crate::audio::Audio;
 use crate::notification_sound::NotificationSession;
 use crate::browser::view::View;
+use super::visibility::{HiddenBy, Visibility};
 use crate::external::{CallbackList, EXTERNAL_BREAK};
 
 const MAX_PENDING_DIRTY_RECTS: usize = 64;
@@ -96,7 +97,7 @@ pub struct WebClient {
     generation: u32, // immutable native lifetime, never accepted from JavaScript
     is_extern: bool,
     hidden: AtomicBool,
-    prev_hidden_flag: AtomicBool,
+    visibility: Mutex<Visibility>,
     closing: AtomicBool,
     listen_keys: AtomicBool,
     pub view: Mutex<View>,
@@ -129,7 +130,7 @@ impl LifespanHandler for WebClientRef {
 
         tracing::debug!(browser = self.0.id, hidden, "CEF browser instance created");
 
-        self.0.hide(hidden);
+        self.0.refresh_visibility();
     }
 
     fn on_before_close(&self, _: Browser) {
@@ -534,7 +535,7 @@ impl WebClient {
             ui_sound: Mutex::default(),
             audio_muted: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
-            prev_hidden_flag: AtomicBool::new(false),
+            visibility: Mutex::new(Visibility::default()),
             closing: AtomicBool::new(false),
             listen_keys: AtomicBool::new(false),
             view: Mutex::new(view),
@@ -564,7 +565,7 @@ impl WebClient {
             ui_sound: Mutex::default(),
             audio_muted: AtomicBool::new(false),
             hidden: AtomicBool::new(false),
-            prev_hidden_flag: AtomicBool::new(false),
+            visibility: Mutex::new(Visibility::default()),
             closing: AtomicBool::new(false),
             listen_keys: AtomicBool::new(false),
             view: Mutex::new(view),
@@ -591,7 +592,7 @@ impl WebClient {
 
     #[inline]
     pub fn on_lost_device(&self) {
-        self.internal_hide(true, true); // hide browser but do not save value
+        self.set_hidden_by(HiddenBy::Device, true);
 
         {
             let mut texture = self.view.lock();
@@ -616,7 +617,7 @@ impl WebClient {
             }
         }
 
-        self.restore_hide_status();
+        self.set_hidden_by(HiddenBy::Device, false);
     }
 
     #[inline]
@@ -706,15 +707,24 @@ impl WebClient {
     }
 
     pub fn hide(&self, hide: bool) {
-        self.internal_hide(hide, false);
+        self.set_hidden_by(HiddenBy::Owner, hide);
     }
 
-    pub fn internal_hide(&self, hide: bool, update_prev: bool) {
-        if update_prev {
-            let cur = self.hidden.load(Ordering::SeqCst);
-            self.prev_hidden_flag.store(cur, Ordering::SeqCst);
+    pub(super) fn set_hidden_by(&self, reason: HiddenBy, hide: bool) {
+        let mut state = self.visibility.lock();
+        let previous = state.hidden();
+        state.set(reason, hide);
+        if state.hidden() != previous {
+            self.apply_visibility(state.hidden());
         }
+    }
 
+    pub fn refresh_visibility(&self) {
+        let state = self.visibility.lock();
+        self.apply_visibility(state.hidden());
+    }
+
+    fn apply_visibility(&self, hide: bool) {
         self.hidden.store(hide, Ordering::SeqCst);
 
         if let Some(host) = self.browser().map(|browser| browser.host()) {
@@ -732,10 +742,6 @@ impl WebClient {
         if !self.is_extern() {
             self.set_audio_muted(hide);
         }
-    }
-
-    pub fn restore_hide_status(&self) {
-        self.internal_hide(self.prev_hidden_flag.load(Ordering::SeqCst), false);
     }
 
     pub fn set_audio_muted(&self, muted: bool) {

@@ -570,7 +570,12 @@ pub fn mainloop() {
         }
 
         if app.recovery_key.take_request() {
-            let released = app.manager.lock().release_menu_focus();
+            let released = {
+                let mut manager = app.manager.lock();
+                let released = manager.release_menu_focus();
+                manager.repaint_visible_overlays();
+                released
+            };
             if released {
                 app.key_state.fill(false);
                 let dialog_open = inputs::Dialog::get().is_some_and(|dialog| dialog.m_bIsActive != 0);
@@ -578,10 +583,8 @@ pub fn mainloop() {
                     inputs::show_cursor(false);
                 }
             }
-            if app.connected {
-                let sent = crate::game_command::request_menu_recovery();
-                tracing::info!(released, sent, "manual menu recovery");
-            }
+            let sent = app.connected && crate::game_command::request_menu_recovery();
+            tracing::info!(released, connected = app.connected, sent, "manual menu recovery");
         }
 
         if app.cef_ready && app.connected {
@@ -743,8 +746,7 @@ fn win_event(msg: UINT, wparam: WPARAM, lparam: LPARAM) -> bool {
                 if !active { app.recovery_key = Default::default(); }
                 app.audio
                     .set_paused(!active || CMenuManager::is_menu_active());
-                manager.set_corrupted(!active);
-                manager.do_not_draw(!active);
+                manager.set_corrupted(!active || CMenuManager::is_menu_active());
 
                 return false;
             }
